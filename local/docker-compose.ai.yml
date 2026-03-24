@@ -1,0 +1,54 @@
+version: "3.9"
+
+# AI PLATFORM ADD-ON — adds ~500MB RAM
+# Total with core: ~3GB
+# Use for: testing FastAPI endpoints, Streamlit UI, AI layer
+# Start with: make up-ai
+# Note: text-to-sql falls back to DuckDB mode when Trino is not running
+
+services:
+  fastapi:
+    build:
+      context: ../ai-platform
+      dockerfile: Dockerfile
+    container_name: fastapi
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      ENV: local
+      TRINO_HOST: trino
+      QDRANT_HOST: qdrant
+      MINIO_ENDPOINT: http://minio:9000
+    volumes:
+      - ../ai-platform:/app
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      - qdrant
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  streamlit:
+    build:
+      context: ../ai-platform
+      dockerfile: Dockerfile
+    container_name: streamlit
+    ports:
+      - "8501:8501"
+    env_file: .env
+    environment:
+      ENV: local
+      AI_API_BASE: http://fastapi:8000
+    volumes:
+      - ../ai-platform:/app
+    command: streamlit run llm_assistant/streamlit_app.py --server.port 8501 --server.address 0.0.0.0
+    depends_on:
+      - fastapi
+
+networks:
+  default:
+    name: data-platform-local
+    external: true

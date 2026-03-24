@@ -1,0 +1,97 @@
+version: "3.9"
+
+# DATAHUB STANDALONE — ~4GB RAM
+# IMPORTANT: Run `make down` before `make up-datahub`
+# Never run this with core or trino profiles — OOM risk
+# Use for: testing metadata ingestion, lineage, DataHub-specific DAGs
+# Start with: make up-datahub
+
+# DataHub requires its own internal network for service discovery.
+# Services are exposed on localhost for local access.
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    mem_limit: 512m
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    mem_limit: 1g
+
+  elasticsearch:
+    image: elasticsearch:7.10.1
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+      - xpack.security.enabled=false
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  datahub-gms:
+    image: linkedin/datahub-gms:v0.14.0
+    container_name: datahub-gms
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    environment:
+      EBEAN_DATASOURCE_HOST: postgres
+      EBEAN_DATASOURCE_PORT: 5432
+      EBEAN_DATASOURCE_DBNAME: datahub
+      EBEAN_DATASOURCE_USERNAME: postgres
+      EBEAN_DATASOURCE_PASSWORD: postgres
+      KAFKA_BOOTSTRAP_SERVER: kafka:29092
+      ELASTICSEARCH_HOST: elasticsearch
+      ELASTICSEARCH_PORT: 9200
+      JAVA_OPTS: -Xms512m -Xmx1g
+    ports:
+      - "8082:8080"
+    mem_limit: 1.5g
+
+  datahub-frontend:
+    image: linkedin/datahub-frontend-react:v0.14.0
+    container_name: datahub-frontend
+    depends_on:
+      - datahub-gms
+    environment:
+      DATAHUB_GMS_HOST: datahub-gms
+      DATAHUB_GMS_PORT: 8080
+      JAVA_OPTS: -Xms256m -Xmx512m
+    ports:
+      - "9002:9002"
+    mem_limit: 768m
+
+  # PostgreSQL for DataHub metadata (reuses the same postgres container via external network)
+  datahub-postgres-init:
+    image: postgres:15-alpine
+    container_name: datahub-postgres-init
+    environment:
+      PGPASSWORD: postgres
+    entrypoint: >
+      /bin/sh -c "
+        psql -h postgres -U postgres -c 'CREATE DATABASE datahub;' 2>/dev/null || true &&
+        echo 'DataHub DB ready'
+      "
+
+networks:
+  default:
+    name: data-platform-datahub

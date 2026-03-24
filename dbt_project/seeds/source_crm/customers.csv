@@ -1,0 +1,11 @@
+customer_id,customer_name,customer_segment,email,phone,state,country,revenue_myr,created_at,updated_at
+CUST-001,Syarikat Maju Jaya Sdn Bhd,SME,accounts@majujaya.com.my,60123456789,Selangor,MY,125000.00,2023-01-15 09:00:00,2024-06-01 10:00:00
+CUST-002,Primavera Holdings Bhd,Enterprise,finance@primavera.com.my,60378901234,Kuala Lumpur,MY,2450000.00,2022-08-20 08:30:00,2024-05-15 14:00:00
+CUST-003,Ahmad bin Razali,Consumer,ahmad.razali@gmail.com,60112233445,Penang,MY,8500.00,2023-11-01 11:00:00,2024-03-10 09:00:00
+CUST-004,Tech Solutions MY Sdn Bhd,SME,info@techsol.com.my,60356789012,Johor,MY,340000.00,2023-03-22 10:00:00,2024-04-20 16:00:00
+CUST-005,Global Retail Group Bhd,Enterprise,procurement@globalretail.com.my,60389012345,Kuala Lumpur,MY,8900000.00,2021-05-10 08:00:00,2024-06-10 11:00:00
+CUST-006,Siti Norbayah binti Hassan,Consumer,sitinorbayah@yahoo.com,60167890123,Kedah,MY,3200.00,2024-01-05 12:00:00,2024-04-01 08:00:00
+CUST-007,Borneo Trading Co Sdn Bhd,SME,ops@borneotrading.com.my,60882345678,Sabah,MY,560000.00,2022-12-01 09:00:00,2024-05-30 13:00:00
+CUST-008,Lim Brothers Hardware Sdn Bhd,SME,lim.brothers@gmail.com,60456789012,Perak,MY,180000.00,2023-07-14 10:30:00,2024-06-05 09:30:00
+CUST-009,Northstar Capital Bhd,Enterprise,admin@northstarcap.com.my,60312345678,Kuala Lumpur,MY,5600000.00,2020-09-01 08:00:00,2024-06-12 15:00:00
+CUST-010,Raj Kumar a/l Selvam,Consumer,rajkumar.selvam@outlook.com,60198765432,Negeri Sembilan,MY,12400.00,2023-09-20 14:00:00,2024-02-28 10:00:00

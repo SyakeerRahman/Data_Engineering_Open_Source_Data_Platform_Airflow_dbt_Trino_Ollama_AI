@@ -1,0 +1,61 @@
+version: 2
+
+sources:
+  - name: ops
+    schema: source_ops
+    description: "Operations source data. Locally: PostgreSQL seed data."
+    tables:
+      - name: orders
+        description: "Raw order records."
+      - name: products
+        description: "Raw product catalogue."
+
+models:
+  - name: stg_ops__orders
+    description: >
+      One row per customer order.
+      Statuses: pending → confirmed → shipped → delivered (or cancelled at any stage).
+      All amounts in MYR. days_to_deliver is null until delivered.
+      Regions map to Malaysian states: Selangor, Kuala Lumpur, Penang, Johor, Sabah, etc.
+      Source: Operations system, synced daily via Airbyte.
+    meta:
+      owner: "data-engineering"
+      domain: "ops"
+      tier: 1
+      pii: false
+      source_system: "ops_system"
+      update_frequency: "daily"
+      primary_key: "order_id"
+    columns:
+      - name: order_id
+        description: "Unique order identifier."
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: "FK to stg_crm__customers."
+        tests:
+          - not_null
+      - name: product_id
+        description: "FK to stg_ops__products."
+        tests:
+          - not_null
+      - name: quantity
+        description: "Units ordered. Always >= 1."
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: 1
+      - name: total_myr
+        description: "Order total in MYR (quantity × unit_price_myr)."
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+      - name: status
+        description: "Order lifecycle status. Values: pending, confirmed, shipped, delivered, cancelled."
+        tests:
+          - accepted_values:
+              values: ["pending", "confirmed", "shipped", "delivered", "cancelled"]
+      - name: region
+        description: "Malaysian region/state where the order was delivered."
+      - name: days_to_deliver
+        description: "Calendar days from order_date to delivered_date. Null if not yet delivered."

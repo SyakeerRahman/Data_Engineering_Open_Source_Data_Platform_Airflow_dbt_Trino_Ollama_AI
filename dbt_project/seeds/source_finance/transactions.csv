@@ -1,0 +1,11 @@
+trx_id,customer_id,invoice_id,trx_type,amount_myr,currency,payment_method,status,trx_date,created_at
+TRX-001,CUST-001,INV-001,payment,5300.00,MYR,online_banking,completed,2024-02-05,2024-02-05 14:30:00
+TRX-002,CUST-002,INV-002,payment,127200.00,MYR,bank_transfer,completed,2024-02-12,2024-02-12 10:00:00
+TRX-003,CUST-003,INV-003,payment,901.00,MYR,credit_card,completed,2024-02-28,2024-02-28 16:00:00
+TRX-004,CUST-004,INV-004,payment,23320.00,MYR,online_banking,completed,2024-03-10,2024-03-10 11:00:00
+TRX-005,CUST-005,INV-005,payment,530000.00,MYR,bank_transfer,completed,2024-03-28,2024-03-28 09:30:00
+TRX-006,CUST-003,,refund,200.00,MYR,credit_card,completed,2024-03-05,2024-03-05 14:00:00
+TRX-007,CUST-009,INV-008,payment,296800.00,MYR,bank_transfer,completed,2024-05-08,2024-05-08 10:00:00
+TRX-008,CUST-008,INV-010,payment,12720.00,MYR,online_banking,completed,2024-06-02,2024-06-02 15:00:00
+TRX-009,CUST-007,,adjustment,500.00,MYR,,completed,2024-04-20,2024-04-20 09:00:00
+TRX-010,CUST-002,,payment,50000.00,MYR,bank_transfer,pending,2024-06-10,2024-06-10 11:00:00

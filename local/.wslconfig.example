@@ -1,0 +1,11 @@
+# Copy this file to C:\Users\<your-username>\.wslconfig
+# Then run: wsl --shutdown   (in PowerShell)
+# Then restart WSL
+#
+# These settings are critical — without them WSL2 defaults to 4GB RAM
+# and the Docker stack will OOM when running Core + Trino profile.
+
+[wsl2]
+memory=6GB
+processors=4
+swap=4GB

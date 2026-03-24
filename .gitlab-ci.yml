@@ -1,0 +1,295 @@
+# ============================================================
+# GitLab CI/CD Pipeline
+# Environments: LOCAL (no CI) → UAT (develop branch) → PROD (main branch, manual)
+# Auth: OIDC only — no static IAM keys
+# ============================================================
+
+default:
+  image: python:3.11-slim
+  before_script:
+    - pip install --quiet -r ai-platform/requirements.txt
+    - pip install --quiet dbt-core dbt-athena-community dbt-utils sqlfluff ruff yamllint pytest
+
+stages:
+  - lint
+  - test-unit
+  - dbt-ci
+  - build
+  - deploy-uat
+  - integration
+  - pre-deploy-prod
+  - deploy-prod
+  - post-deploy
+
+# ── Variables ─────────────────────────────────────────────────
+variables:
+  AWS_REGION: ap-southeast-1
+  DBT_PROFILES_DIR: local/dbt
+  DOCKER_DRIVER: overlay2
+
+# ── OIDC token config (shared across UAT/PROD jobs) ───────────
+.oidc-auth: &oidc-auth
+  id_tokens:
+    AWS_OIDC_TOKEN:
+      aud: https://gitlab.com
+  before_script:
+    - echo "$AWS_OIDC_TOKEN" > /tmp/aws-token
+    - export AWS_WEB_IDENTITY_TOKEN_FILE=/tmp/aws-token
+    - pip install --quiet awscli
+
+# ══════════════════════════════════════════════════════════════
+# STAGE 1: LINT
+# Runs on every push (MR + branch commits)
+# ══════════════════════════════════════════════════════════════
+
+lint:ruff:
+  stage: lint
+  script:
+    - ruff check ai-platform/ --output-format=github
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+lint:sqlfluff:
+  stage: lint
+  script:
+    - pip install --quiet sqlfluff
+    - sqlfluff lint dbt_project/models/ --dialect trino --format github-annotation-native
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+lint:yamllint:
+  stage: lint
+  script:
+    - pip install --quiet yamllint
+    - yamllint dbt_project/
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+lint:dbt-parse:
+  stage: lint
+  script:
+    - pip install --quiet dbt-core dbt-athena-community
+    # Validate schema.yml structure — required meta fields, no missing descriptions
+    - cd dbt_project && dbt parse --target ci --profiles-dir ../local/dbt
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+# ══════════════════════════════════════════════════════════════
+# STAGE 2: UNIT TESTS
+# ══════════════════════════════════════════════════════════════
+
+test:unit:
+  stage: test-unit
+  script:
+    - cd ai-platform
+    - pytest tests/ -m unit -v --tb=short --cov=. --cov-report=term-missing --cov-fail-under=80
+  coverage: '/TOTAL.*\s+(\d+%)$/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: ai-platform/coverage.xml
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+# ══════════════════════════════════════════════════════════════
+# STAGE 3: dbt SLIM CI
+# Only tests modified models + downstream (state:modified+)
+# ══════════════════════════════════════════════════════════════
+
+dbt:slim-ci:
+  stage: dbt-ci
+  <<: *oidc-auth
+  script:
+    - export AWS_ROLE_ARN=$AWS_ROLE_ARN_UAT
+    - aws sts assume-role-with-web-identity
+        --role-arn $AWS_ROLE_ARN
+        --role-session-name gitlab-ci-dbt
+        --web-identity-token file:///tmp/aws-token
+        --duration-seconds 3600 > /tmp/creds.json
+    - export AWS_ACCESS_KEY_ID=$(cat /tmp/creds.json | python3 -c "import json,sys; print(json.load(sys.stdin)['Credentials']['AccessKeyId'])")
+    - export AWS_SECRET_ACCESS_KEY=$(cat /tmp/creds.json | python3 -c "import json,sys; print(json.load(sys.stdin)['Credentials']['SecretAccessKey'])")
+    - export AWS_SESSION_TOKEN=$(cat /tmp/creds.json | python3 -c "import json,sys; print(json.load(sys.stdin)['Credentials']['SessionToken'])")
+    # Download last UAT manifest for slim CI defer
+    - aws s3 cp s3://data-platform-uat/dbt-artifacts/manifest.json /tmp/manifest.json 2>/dev/null || echo "No prior manifest — running full build"
+    - cd dbt_project
+    - |
+      if [ -f /tmp/manifest.json ]; then
+        dbt build --target uat --select state:modified+ --defer --state /tmp/ --profiles-dir ../local/dbt
+      else
+        dbt build --target uat --profiles-dir ../local/dbt
+      fi
+    # Upload new manifest for next run
+    - aws s3 cp target/manifest.json s3://data-platform-uat/dbt-artifacts/manifest.json
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+# ══════════════════════════════════════════════════════════════
+# STAGE 4: DOCKER BUILD
+# Only builds when ai-platform/ files change
+# ══════════════════════════════════════════════════════════════
+
+build:ai-platform:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  <<: *oidc-auth
+  script:
+    - apk add --no-cache python3 py3-pip aws-cli
+    - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REGISTRY
+    - docker build -t $ECR_REGISTRY/data-platform-ai:uat-$CI_COMMIT_SHORT_SHA ai-platform/
+    - docker push $ECR_REGISTRY/data-platform-ai:uat-$CI_COMMIT_SHORT_SHA
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      changes:
+        - ai-platform/**/*
+
+# ══════════════════════════════════════════════════════════════
+# STAGE 5: DEPLOY TO UAT
+# Runs automatically on merge to develop
+# ══════════════════════════════════════════════════════════════
+
+deploy:uat:
+  stage: deploy-uat
+  environment:
+    name: uat
+    url: http://uat.data-platform.internal
+  <<: *oidc-auth
+  script:
+    - export AWS_ROLE_ARN=$AWS_ROLE_ARN_UAT
+    - pip install --quiet terraform-local
+    - cd terraform
+    - terraform init -backend-config="key=uat/terraform.tfstate"
+    - terraform apply -var-file=envs/uat.tfvars -auto-approve
+    # Trigger dbt run via Airflow API
+    - |
+      curl -X POST http://$AIRFLOW_UAT_HOST/api/v1/dags/dag_dbt_run/dagRuns \
+        -H "Content-Type: application/json" \
+        -u admin:$AIRFLOW_ADMIN_PASSWORD \
+        -d '{"conf": {"target": "uat", "select": "state:modified+"}}'
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+# ══════════════════════════════════════════════════════════════
+# STAGE 6: INTEGRATION TESTS (UAT)
+# ══════════════════════════════════════════════════════════════
+
+test:integration-uat:
+  stage: integration
+  <<: *oidc-auth
+  variables:
+    ENV: uat
+    TRINO_HOST: $TRINO_UAT_HOST
+    QDRANT_HOST: $QDRANT_UAT_HOST
+    AI_API_BASE: http://$FASTAPI_UAT_HOST:8000
+  script:
+    - export AWS_ROLE_ARN=$AWS_ROLE_ARN_UAT
+    - cd ai-platform
+    - pytest tests/ -m integration -v --tb=short
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+
+# ══════════════════════════════════════════════════════════════
+# STAGE 7: PRE-DEPLOY PROD CHECK
+# Terraform plan only — no apply. Output saved as artifact.
+# ══════════════════════════════════════════════════════════════
+
+pre-deploy:terraform-plan:
+  stage: pre-deploy-prod
+  <<: *oidc-auth
+  script:
+    - export AWS_ROLE_ARN=$AWS_ROLE_ARN_PROD
+    - cd terraform
+    - terraform init -backend-config="key=prod/terraform.tfstate"
+    - terraform plan -var-file=envs/prod.tfvars -out=plan.tfplan 2>&1 | tee ../terraform-plan.txt
+  artifacts:
+    paths:
+      - terraform-plan.txt
+    expire_in: 7 days
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+# ══════════════════════════════════════════════════════════════
+# STAGE 8: DEPLOY TO PROD — MANUAL GATE
+# A human must click "Run" in GitLab UI to trigger this.
+# Only runs from main branch (OIDC trust policy enforces this too).
+# ══════════════════════════════════════════════════════════════
+
+deploy:prod:
+  stage: deploy-prod
+  environment:
+    name: prod
+    url: http://data-platform.internal
+  when: manual
+  allow_failure: false
+  <<: *oidc-auth
+  id_tokens:
+    AWS_OIDC_TOKEN:
+      aud: https://gitlab.com
+  script:
+    - export AWS_ROLE_ARN=$AWS_ROLE_ARN_PROD
+    - cd terraform
+    - terraform init -backend-config="key=prod/terraform.tfstate"
+    - terraform apply -var-file=envs/prod.tfvars -auto-approve
+    # Trigger dbt run
+    - |
+      curl -X POST http://$AIRFLOW_PROD_HOST/api/v1/dags/dag_dbt_run/dagRuns \
+        -H "Content-Type: application/json" \
+        -u admin:$AIRFLOW_ADMIN_PASSWORD \
+        -d '{"conf": {"target": "prod", "select": "state:modified+"}}'
+    # Trigger schema reindex (Glue → Qdrant)
+    - |
+      curl -X POST http://$AIRFLOW_PROD_HOST/api/v1/dags/dag_schema_index/dagRuns \
+        -H "Content-Type: application/json" \
+        -u admin:$AIRFLOW_ADMIN_PASSWORD \
+        -d '{}'
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+# ══════════════════════════════════════════════════════════════
+# STAGE 9: POST-DEPLOY (PROD)
+# ══════════════════════════════════════════════════════════════
+
+post-deploy:smoke-tests:
+  stage: post-deploy
+  <<: *oidc-auth
+  variables:
+    ENV: prod
+    TRINO_HOST: $TRINO_PROD_HOST
+    AI_API_BASE: http://$FASTAPI_PROD_HOST:8000
+  script:
+    - export AWS_ROLE_ARN=$AWS_ROLE_ARN_PROD
+    # API health check
+    - curl -sf http://$FASTAPI_PROD_HOST:8000/health || (echo "API health check failed" && exit 1)
+    # Trino smoke queries
+    - cd ai-platform && python scripts/smoke_test.py
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: on_success
+  needs:
+    - deploy:prod
+
+post-deploy:slack-notify:
+  stage: post-deploy
+  script:
+    - |
+      curl -X POST $SLACK_WEBHOOK_URL \
+        -H "Content-Type: application/json" \
+        -d "{\"text\": \"✅ PROD deploy complete: $CI_COMMIT_SHORT_SHA by $GITLAB_USER_LOGIN — $CI_COMMIT_TITLE\"}"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: on_success
+  needs:
+    - post-deploy:smoke-tests

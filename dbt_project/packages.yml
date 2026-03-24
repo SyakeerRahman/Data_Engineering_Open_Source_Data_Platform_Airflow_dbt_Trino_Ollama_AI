@@ -1,0 +1,6 @@
+packages:
+  - git: "https://github.com/dbt-labs/dbt-utils.git"
+    revision: "1.3.0"
+
+  # dbt-codegen: added back when bootstrapping 500 tables (Phase 1 Week 1)
+  # elementary-data: added in Phase 2 (UAT setup)

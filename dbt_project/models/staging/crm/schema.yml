@@ -1,0 +1,68 @@
+version: 2
+
+sources:
+  - name: crm
+    schema: source_crm
+    description: "CRM source data synced from Salesforce via Airbyte. Locally: PostgreSQL seed data."
+    tables:
+      - name: customers
+        description: "Raw customer records from Salesforce CRM."
+      - name: contacts
+        description: "Raw contact records linked to customers."
+
+models:
+  - name: stg_crm__customers
+    description: >
+      One row per customer registered in the CRM system.
+      Source: Salesforce CRM, synced daily via Airbyte.
+      Use as the master customer reference — join to transactions via customer_id.
+      Do not use source_crm.customers directly — this model handles type casting and deduplication.
+      Segments: SME, Enterprise, Consumer. Revenue amounts are in MYR.
+    meta:
+      owner: "data-engineering"
+      domain: "crm"
+      tier: 1
+      pii: true
+      pii_scrub_strategy:
+        email: hash
+        phone: redact
+      source_system: "salesforce"
+      update_frequency: "daily"
+      primary_key: "customer_id"
+    columns:
+      - name: customer_id
+        description: "Unique customer identifier. Natural key from Salesforce. Never null."
+        tests:
+          - unique
+          - not_null
+      - name: customer_name
+        description: "Legal entity name or individual full name."
+        tests:
+          - not_null
+      - name: customer_segment
+        description: "Business segment assigned at onboarding. Values: SME, Enterprise, Consumer."
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["SME", "Enterprise", "Consumer"]
+      - name: email
+        description: "Primary contact email. PII — hashed in UAT. Lowercased and trimmed."
+      - name: phone
+        description: "Primary phone number. PII — redacted in UAT. Malaysian format (+60...)."
+      - name: state
+        description: "Malaysian state. Values: Selangor, Kuala Lumpur, Penang, Johor, Sabah, etc."
+      - name: country
+        description: "ISO country code. Defaults to MY (Malaysia)."
+      - name: revenue_myr
+        description: "Total lifetime revenue from this customer in Malaysian Ringgit (MYR). Null coalesced to 0."
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+      - name: created_at
+        description: "Timestamp when the customer record was first created in the CRM."
+        tests:
+          - not_null
+      - name: updated_at
+        description: "Timestamp of the last update to this record in the CRM."
+      - name: _loaded_at
+        description: "Timestamp when this row was last loaded by dbt. Used for freshness checks."

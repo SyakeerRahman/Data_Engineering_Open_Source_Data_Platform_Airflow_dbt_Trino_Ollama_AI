@@ -1,0 +1,29 @@
+version: "3.9"
+
+# TRINO ADD-ON — adds ~1.5GB RAM
+# Total with core: ~4GB
+# Use for: testing Trino queries, AI text-to-sql against Trino
+# Start with: make up-trino  (this calls make down first)
+
+services:
+  trino:
+    image: trinodb/trino:446
+    container_name: trino
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./trino/config.properties:/etc/trino/config.properties
+      - ./trino/jvm.config:/etc/trino/jvm.config
+      - ./trino/catalog/minio.properties:/etc/trino/catalog/minio.properties
+      - ./trino/catalog/postgresql.properties:/etc/trino/catalog/postgresql.properties
+    healthcheck:
+      test: ["CMD", "trino", "--execute", "SELECT 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+networks:
+  default:
+    name: data-platform-local
+    external: true

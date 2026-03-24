@@ -1,0 +1,56 @@
+# ── Secrets — NEVER commit these ──────────────────────────────
+local/.env
+*.env
+.env.*
+!.env.example
+!local/.env.example
+
+# ── Python ────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# ── dbt ───────────────────────────────────────────────────────
+dbt_project/target/
+dbt_project/dbt_packages/
+dbt_project/logs/
+*.duckdb
+*.duckdb.wal
+data_platform_local.duckdb
+
+# ── Terraform ─────────────────────────────────────────────────
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.backup
+terraform/plan.tfplan
+terraform/.terraform.lock.hcl
+
+# ── Docker ────────────────────────────────────────────────────
+docker-compose.override.yml
+
+# ── IDE / Tool config ─────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+.claude/
+
+# ── dbt user files ────────────────────────────────────────────
+local/dbt/.user.yml
+dbt_project/.user.yml
+
+# ── OS ────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db

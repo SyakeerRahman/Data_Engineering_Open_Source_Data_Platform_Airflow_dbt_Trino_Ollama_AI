@@ -1,0 +1,74 @@
+version: 2
+
+sources:
+  - name: finance
+    schema: source_finance
+    description: "Finance source data from the ERP system. Locally: PostgreSQL seed data."
+    tables:
+      - name: transactions
+        description: "Raw financial transactions: payments, refunds, adjustments."
+      - name: invoices
+        description: "Raw invoice records linked to customers."
+
+models:
+  - name: stg_finance__transactions
+    description: >
+      One row per financial transaction.
+      Types: payment (money received), refund (money returned), adjustment (manual correction).
+      All amounts in MYR. net_amount_myr accounts for sign — refunds are negative.
+      Source: ERP finance module, synced daily via Airbyte.
+      Join to customers via customer_id. Join to invoices via invoice_id (nullable — adjustments may have no invoice).
+    meta:
+      owner: "data-engineering"
+      domain: "finance"
+      tier: 1
+      pii: false
+      source_system: "erp"
+      update_frequency: "daily"
+      primary_key: "trx_id"
+    columns:
+      - name: trx_id
+        description: "Unique transaction ID. Natural key from the ERP system. Never null."
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: "FK to stg_crm__customers. The customer who made or received this transaction."
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_crm__customers')
+              field: customer_id
+      - name: invoice_id
+        description: "FK to stg_finance__invoices. Nullable — adjustments may not reference an invoice."
+      - name: trx_type
+        description: "Transaction type. Values: payment, refund, adjustment."
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["payment", "refund", "adjustment"]
+      - name: amount_myr
+        description: "Absolute transaction amount in MYR. Always positive — use net_amount_myr for signed value."
+        tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 0
+      - name: net_amount_myr
+        description: "Signed amount in MYR. Positive for payments/adjustments, negative for refunds."
+      - name: currency
+        description: "Currency code. Should always be MYR for domestic transactions."
+      - name: payment_method
+        description: "How the transaction was made. Values: online_banking, bank_transfer, credit_card, null (for adjustments)."
+      - name: status
+        description: "Transaction status. Values: completed, pending, failed."
+        tests:
+          - accepted_values:
+              values: ["completed", "pending", "failed"]
+      - name: trx_date
+        description: "Date the transaction occurred. Used for partitioning and trend analysis."
+        tests:
+          - not_null
+      - name: trx_year
+        description: "Extracted year from trx_date. Convenience column for partitioned queries."
+      - name: trx_month
+        description: "Extracted month from trx_date. Convenience column for trend aggregations."

@@ -1,0 +1,46 @@
+data_platform:
+  target: "{{ env_var('DBT_TARGET', 'local') }}"
+  outputs:
+
+    # ── LOCAL: DuckDB — instant, no AWS needed ─────────────────
+    local:
+      type: duckdb
+      path: "C:/Users/syakeer.abdulrahman/projects/dw_1/data_platform_local.duckdb"
+      schema: main
+      threads: 4
+
+    # ── CI: Athena (slim, runs in GitLab pipeline) ──────────────
+    ci:
+      type: athena
+      region_name: ap-southeast-1
+      s3_staging_dir: "{{ env_var('ATHENA_S3_STAGING', 's3://data-platform-uat/athena-results/') }}"
+      database: awsdatacatalog
+      schema: ci_staging
+      aws_profile: null
+      num_retries: 3
+      threads: 4
+      work_group: data-platform-uat
+
+    # ── UAT: Athena (workgroup-limited) ────────────────────────
+    uat:
+      type: athena
+      region_name: ap-southeast-1
+      s3_staging_dir: "{{ env_var('ATHENA_S3_STAGING', 's3://data-platform-uat/athena-results/') }}"
+      database: awsdatacatalog
+      schema: uat_staging
+      aws_profile: null
+      num_retries: 3
+      threads: 4
+      work_group: data-platform-uat
+
+    # ── PROD: Athena (full) ─────────────────────────────────────
+    prod:
+      type: athena
+      region_name: ap-southeast-1
+      s3_staging_dir: "{{ env_var('ATHENA_S3_STAGING', 's3://data-platform-prod/athena-results/') }}"
+      database: awsdatacatalog
+      schema: prod_staging
+      aws_profile: null
+      num_retries: 5
+      threads: 8
+      work_group: data-platform-prod
