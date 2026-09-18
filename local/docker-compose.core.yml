@@ -30,7 +30,7 @@ x-airflow-common: &airflow-common
 services:
   # ── MinIO (local S3) ──────────────────────────────────────
   minio:
-    image: minio/minio:latest
+    image: quay.io/minio/minio:latest
     container_name: minio
     command: server /data --console-address ":9001"
     ports:
@@ -49,7 +49,7 @@ services:
 
   # ── MinIO bucket initialiser (runs once then exits) ───────
   minio-init:
-    image: minio/mc:latest
+    image: quay.io/minio/mc:latest
     container_name: minio-init
     depends_on:
       minio:
@@ -117,7 +117,7 @@ services:
     container_name: airflow-webserver
     command: webserver
     ports:
-      - "8080:8080"
+      - "8090:8080"   # host 8090: 8080 is often taken by another Airflow
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
       interval: 30s

@@ -5,7 +5,7 @@ data_platform:
     # ── LOCAL: DuckDB — instant, no AWS needed ─────────────────
     local:
       type: duckdb
-      path: "C:/Users/syakeer.abdulrahman/projects/dw_1/data_platform_local.duckdb"
+      path: "{{ env_var('DUCKDB_PATH', 'C:/Users/User/Project/Data_Engineering_Open_Source_Data_Platform_Airflow_dbt_Trino_Ollama_AI/data_platform_local.duckdb') }}"
       schema: main
       threads: 4
 

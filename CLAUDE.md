@@ -131,7 +131,7 @@ Four capabilities, all served via FastAPI:
 | Vector DB | Qdrant |
 | Orchestration | Apache Airflow |
 | Metadata | DataHub |
-| AI/LLM | Ollama (llama3.2:3b locally / larger on EC2), LlamaIndex, HuggingFace |
+| AI/LLM | Ollama (llama3.1:8b default everywhere, llama3.2:3b if RAM is tight), LlamaIndex, HuggingFace |
 | Embeddings | sentence-transformers/all-MiniLM-L6-v2 |
 | API | FastAPI |
 | UI | Streamlit, JupyterHub |
@@ -190,7 +190,7 @@ repo/
 
   scripts/
     profile_tables.py       # bootstrap schema.yml from Glue/DuckDB + Ollama LLM
-    check_undocumented.py   # find Glue tables with no schema.yml entry
+                            # NOTE: check_undocumented.py is planned, not written yet
 
   .gitlab-ci.yml
   docker-compose.yml        # for co-hosted services
@@ -218,10 +218,14 @@ Python 3.14 removed `distutils` which dbt-core uses. It crashes on import.
 Windows often has a native PostgreSQL on 5432. Docker maps `5433:5432`.
 `POSTGRES_PORT=5433` in `.env`.
 
-### DuckDB path is an absolute Windows path
-`local/dbt/profiles.yml` has a hardcoded absolute Windows path:
-`C:/Users/syakeer.abdulrahman/projects/dw_1/data_platform_local.duckdb`
-If rebuilding on a different machine, update this path.
+### DuckDB path comes from DUCKDB_PATH
+The database file is `<repo root>/data_platform_local.duckdb`. Two places resolve it:
+- `local/dbt/profiles.yml` — `env_var('DUCKDB_PATH', '<repo root>/...')`
+- `ai-platform/shared/clients.py` — `_execute_duckdb_query()` computes the repo-root
+  default from `__file__`, and `DUCKDB_PATH` overrides it
+
+Set `DUCKDB_PATH` in `local/.env` when moving the file, and it applies to both dbt and the
+AI platform. Do not reintroduce a hardcoded user directory — that was the original bug.
 
 ### dbt packages come from GitHub, not the dbt Hub
 `packages.yml` uses `git: https://github.com/dbt-labs/dbt-utils.git` instead of
@@ -233,6 +237,12 @@ Fix: `pip install python-certifi-win32` patches Python to use the Windows cert s
 Real source DBs (MySQL, MSSQL) don't exist locally.
 `dbt_project/seeds/` holds CSV files that land in DuckDB as source tables.
 Seeds are disabled on `uat` and `prod` targets (`+enabled: "{{ target.name == 'local' }}"`)
+
+### First `dbt build` on a clean DuckDB file always fails — run it twice
+Seeds are declared as dbt `sources` in `schema.yml`, not referenced with `ref()`, so dbt
+has no DAG edge from seed to staging model. On an empty database the models are scheduled
+alongside the seeds and fail with `Catalog Error: Table with name customers does not exist`.
+The second `dbt build` passes (PASS=30). Run `dbt seed` first to avoid the noise.
 
 ### generate_schema_name macro prevents schema prefixing
 Without this macro, dbt creates `main_source_crm.customers` (target_schema + custom_schema).
@@ -261,8 +271,10 @@ Schema index refreshed nightly by Airflow DAG pulling from Glue Catalog.
 
 ### LLM Choice
 - **Default**: Ollama — free, no API key, runs on CPU, zero marginal cost per query
-  - Local: `llama3.2:3b` (2GB RAM, fast) installed natively on Windows (not Docker)
-  - UAT/PROD: larger model on EC2 (llama3.1:8b or similar), same Ollama setup
+  - Default model is `llama3.1:8b` (~5GB RAM) — set in `local/.env.example` and as the
+    `LLM_MODEL` fallback in `ai-platform/shared/clients.py`. Override with `LLM_MODEL`.
+  - Drop to `llama3.2:3b` (~2GB RAM) only if the machine cannot spare the memory
+  - Local: installed natively on Windows (not Docker). UAT/PROD: same Ollama setup on EC2
 - **Why not Claude API or OpenAI?** No per-query cost means predictable budgets. Ollama
   on EC2 is already paid for as part of compute cost.
 - **Ollama must run natively on Windows locally** — not in Docker. Corporate TLS proxies
@@ -320,29 +332,31 @@ Separate from dbt tests — runs post-dbt via Airflow:
 
 ## GitLab CI/CD Pipeline
 
-### Stages
+### Stages (9, as defined in `.gitlab-ci.yml`)
 ```
-lint → test → build → deploy
+lint → test-unit → dbt-ci → build → deploy-uat → integration
+     → pre-deploy-prod → deploy-prod → post-deploy
 ```
 
 ### Key behaviours
 - **Slim CI**: on MR, only test `state:modified+` dbt models (not all 500)
 - **OIDC auth**: GitLab → AWS via web identity token, no static keys ever
 - **Lint**: SQLFluff (Trino dialect), yamllint, ruff (Python)
-- **dbt test**: runs on CI against staging target
+- **dbt test**: runs on MR against the `ci` target (Athena, `ci_staging` schema)
 - **Python test**: pytest with coverage on `ai-platform/`
 - **Docker build**: only on `develop` branch changes to `ai-platform/`
 - **Production deploy**: manual gate — requires human approval
 
 ### Branch rules
 - `main` — protected, MR only, 1 approval + CI green required
-- `develop` — integration, auto-deploys to staging
+- `develop` — integration, auto-deploys to UAT
 - Feature branches — `feat/`, `fix/`, `chore/` prefixes, short-lived
 
-### dbt targets
-- `ci` — lightweight, used in MR pipelines (slim, defer to base state)
-- `staging` — deploys on merge to `develop`
-- `prod` — deploys on manual approval after merge to `main`
+### dbt targets (`local/dbt/profiles.yml` — there is no `staging` target)
+- `local` — DuckDB, the only target that works without AWS
+- `ci` — Athena, MR pipelines (slim, defer to base state)
+- `uat` — Athena, deploys on merge to `develop`
+- `prod` — Athena, deploys on manual approval after merge to `main`
 
 ---
 
@@ -381,8 +395,9 @@ TRINO_CATALOG=hive
 QDRANT_HOST=localhost
 QDRANT_PORT=6333
 
-# AI
-ANTHROPIC_API_KEY=sk-ant-...
+# AI — Ollama only, there is NO API key anywhere in this stack
+OLLAMA_HOST=http://localhost:11434
+LLM_MODEL=llama3.1:8b
 
 # Alerts
 SLACK_WEBHOOK_URL=https://hooks.slack.com/...
@@ -410,7 +425,7 @@ Local replacements for AWS services:
 | Glue Data Catalog | DuckDB catalog | — |
 | Trino | Trino (single node) | 8081 |
 | Qdrant | Qdrant | 6333 |
-| Airflow | Airflow (LocalExecutor) | 8080 |
+| Airflow | Airflow (LocalExecutor) | 8090 (host) -> 8080 (container) |
 | DataHub | DataHub (Docker) | 9002 |
 | RDS / source DBs | dbt seeds (CSV files in DuckDB) | — |
 | Ollama LLM | Ollama (native Windows, NOT Docker) | 11434 |
@@ -444,32 +459,84 @@ Without this, WSL2 takes only 4GB and Docker containers run out of memory.
 4. Install deps: `pip install -r ai-platform/requirements.txt dbt-core dbt-duckdb dbt-athena-community python-certifi-win32`
 5. Create `.env`: `cp local\.env.example local\.env`
 6. Start Docker: `cd local && docker compose -f docker-compose.core.yml up -d`
-7. Pull model: `ollama pull llama3.2:3b`
+7. Pull model in PowerShell (NOT `make pull-model`): `ollama pull llama3.1:8b`
 8. Run dbt: `cd dbt_project && DBT_PROFILES_DIR=../local/dbt dbt deps && dbt build --target local`
 
 See README_MANUAL.md for the complete guide with all decisions explained.
 
 ### Daily Commands (from local/ directory)
+
+`local/Makefile` is POSIX sh, so run it from Git Bash, not PowerShell.
+
 ```bash
-make up             # start core stack
+make up             # start core stack (MinIO, Postgres, Qdrant, Airflow)
 make down           # stop everything
-make up-trino       # add Trino
-make up-ai          # add AI platform
-make up-datahub     # DataHub only (close core first)
-make dbt-build      # run + test dbt locally (DuckDB)
+make up-trino       # stops core, then starts core + Trino
+make up-datahub     # DataHub only (stops core first)
+make dbt-build      # dbt build, local DuckDB target
+make dbt-test       # dbt test only
 make dbt-docs       # serve dbt docs at :8082
 make api            # start FastAPI at :8000
 make streamlit      # start Streamlit at :8501
-make schema-index   # index schemas into Qdrant
-make status         # show RAM usage per container
-make urls           # show all service URLs
+make schema-index   # index dbt manifest schemas into Qdrant
+make status         # RAM usage per container
+make urls           # service URLs (its Postgres line says 5432 — actually 5433)
+make reset          # DESTRUCTIVE: stop + delete all volumes
 ```
+
+### Tests and lint
+
+Run pytest as a module from `ai-platform/` — there is no `conftest.py`, no `__init__.py`
+and no `pytest.ini`, so plain `pytest tests/` cannot import `api.main` or `shared.clients`.
+
+```bash
+cd ai-platform
+python -m pytest tests/ -m unit -v            # unit tests (no services needed)
+python -m pytest tests/ -m integration -v     # needs the core stack up
+python -m pytest tests/test_api.py::test_health -v   # single test
+
+ruff check ai-platform/
+sqlfluff lint dbt_project/models/ --dialect trino
+yamllint dbt_project/
+```
+
+The `unit` and `integration` markers are not registered anywhere, so pytest emits
+`PytestUnknownMarkWarning`. `pytest-cov`, `sqlfluff` and `yamllint` are used by
+`.gitlab-ci.yml` and `make lint` but are missing from `ai-platform/requirements.txt`
+— install them by hand.
+
+### Known broken on a fresh clone (verified — fix before trusting)
+
+These are real defects in the repo, not documentation gaps. Do not route around them
+silently; fix the file named, or tell the user.
+
+| Symptom | Cause |
+|---|---|
+| `make pull-model` fails | It runs `docker exec ollama ...`; there is no ollama container. Use `ollama pull llama3.1:8b` in PowerShell |
+| Qdrant container shows `unhealthy` forever | Its healthcheck runs `curl` inside the image, which has no curl. The service is fine: `curl http://localhost:6333/readyz` from the host returns "all shards are ready". Nothing depends on that health state |
+| `make up-ai` fails | `local/docker-compose.ai.yml` builds `ai-platform/Dockerfile`, which does not exist |
+| `terraform plan` in CI fails | `terraform/` holds only `envs/*.tfvars` — no `.tf` files yet |
+| `pytest tests/` cannot import `api.main` | No `conftest.py`, no `__init__.py`, no `pytest.ini` — see "Tests and lint" above |
+
+Fixed on 2026-09-19, verified by running the stack:
+- `local/Makefile` — removed the dead `ANTHROPIC_API_KEY` check (it only fired on a literal
+  `sk-ant-...` in `.env`, so it never actually blocked anything)
+- DuckDB path — `profiles.yml` + `clients.py` now use `DUCKDB_PATH` with a repo-root default
+- `local/docker-compose.core.yml` — MinIO images repointed to `quay.io/minio/*`. The Docker
+  Hub repos `minio/minio` and `minio/mc` return `pull access denied`, and one failed pull
+  aborted every other image, so the whole stack came up empty
+- `local/docker-compose.core.yml` — Airflow webserver published on host 8090, not 8080
+
+### Host ports collide with other projects on this machine
+This workspace runs other stacks. Seen on 2026-09-19: `basket-index-postgres` held 5433 and a
+separate Airflow deployment (`04_orchestration-*`) held 8080. Check with
+`docker ps -a --format "{{.Names}}|{{.Ports}}"` before blaming this project's config.
 
 ### Local Service URLs
 | Service | URL | Credentials |
 |---|---|---|
 | MinIO Console | http://localhost:9001 | minioadmin / minioadmin |
-| Airflow | http://localhost:8080 | admin / admin |
+| Airflow | http://localhost:8090 | admin / admin |
 | Qdrant Dashboard | http://localhost:6333/dashboard | none |
 | Trino UI | http://localhost:8081 | any username |
 | FastAPI docs | http://localhost:8000/docs | none |
@@ -533,7 +600,7 @@ Same models work on all targets — only the connection changes.
 ## Conventions & Rules
 
 ### General
-- Python 3.11+
+- Python 3.12 only (3.14 breaks dbt, 3.11 is untested here)
 - All secrets via environment variables or AWS Secrets Manager — never hardcoded
 - OIDC for GitLab → AWS auth — never use static IAM access keys
 - All infrastructure on AWS ap-southeast-1 (Malaysia)
@@ -620,9 +687,9 @@ elementary-data>=0.13.0
 # AI platform
 llama-index==0.10.40
 llama-index-vector-stores-qdrant
-llama-index-llms-anthropic
+llama-index-llms-ollama
 llama-index-embeddings-huggingface
-anthropic>=0.25.0
+ollama>=0.2.0
 qdrant-client>=1.9.0
 sentence-transformers>=2.7.0
 

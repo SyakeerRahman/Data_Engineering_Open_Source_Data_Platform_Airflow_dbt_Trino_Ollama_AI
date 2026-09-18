@@ -52,12 +52,7 @@ help:
 check-env:
 	@if [ ! -f .env ]; then \
 		echo "ERROR: .env not found. Run: cp .env.example .env"; \
-		echo "Then fill in ANTHROPIC_API_KEY."; \
-		exit 1; \
-	fi
-	@if grep -q "sk-ant-\.\.\." .env 2>/dev/null; then \
-		echo "ERROR: ANTHROPIC_API_KEY is still the placeholder value."; \
-		echo "Edit .env and set your real key."; \
+		echo "The defaults work as-is - this stack uses Ollama, no API key needed."; \
 		exit 1; \
 	fi
 

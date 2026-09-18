@@ -132,10 +132,12 @@ def execute_trino_query(sql: str) -> list[dict[str, Any]]:
 def _execute_duckdb_query(sql: str) -> list[dict[str, Any]]:
     """Execute a SQL query on the local DuckDB database."""
     import duckdb
-    db_path = os.getenv(
-        "DUCKDB_PATH",
-        "C:/Users/syakeer.abdulrahman/projects/dw_1/data_platform_local.duckdb",
+    # Default: <repo root>/data_platform_local.duckdb, where dbt writes it.
+    # Override with DUCKDB_PATH when the file lives elsewhere.
+    default_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..", "data_platform_local.duckdb")
     )
+    db_path = os.getenv("DUCKDB_PATH", default_path)
     conn = duckdb.connect(db_path, read_only=True)
     try:
         result = conn.execute(sql).df()
