@@ -1,5 +1,7 @@
 # Data Platform
 
+![Open source data platform: Airbyte to S3 to dbt to Trino to Qdrant, orchestrated by Airflow, answered by a local Ollama LLM](docs/assets/data-engineering-dbt-qdrant.png)
+
 Production-grade AWS data lake with an AI layer on top.
 Built for a small data engineering team in Malaysia (~1TB, 500 source tables, under $500/month).
 
